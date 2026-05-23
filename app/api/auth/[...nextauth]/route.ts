@@ -2,7 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import axios from "axios";
 
-const API_URL = process.env.NEXTAUTH_URL;
+const API_URL = process.env.BACKEND_URL || "http://localhost:3001";
 
 
 export const authOptions = {

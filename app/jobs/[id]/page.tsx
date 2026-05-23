@@ -64,9 +64,7 @@ export default function JobDetail() {
 
   const fetchJob = async () => {
     try {
-      const response = await fetch(
-        `https://world-partner.com.np/api/jobs/${params.id}`,
-      )
+      const response = await fetch(`/api/jobs/${params.id}`)
       if (response.ok) {
         const data = await response.json()
         setJob(data)
@@ -117,7 +115,7 @@ export default function JobDetail() {
         })
       }
 
-      const response = await fetch(`https://world-partner.com.np/api/applications`, {
+      const response = await fetch(`/api/applications`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

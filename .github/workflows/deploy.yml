@@ -1,0 +1,99 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build Docker image
+        run: docker build -t world-partners:latest .
+
+      - name: Save and compress image
+        run: docker save world-partners:latest | gzip > app.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-image
+          path: app.tar.gz
+          retention-days: 90
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-image
+
+      - name: Render .env
+        env:
+          # Exposed as a shell variable so newlines in the PEM key are handled safely
+          GOOGLE_PRIVATE_KEY: ${{ secrets.GOOGLE_PRIVATE_KEY }}
+        run: |
+          {
+            echo "NODE_ENV=production"
+            echo "PORT=3001"
+            echo "DB_HOST=mysql"
+            echo "DB_USER=${{ secrets.DB_USER }}"
+            echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}"
+            echo "DB_NAME=${{ secrets.DB_NAME }}"
+            echo "MYSQL_ROOT_PASSWORD=${{ secrets.MYSQL_ROOT_PASSWORD }}"
+            echo "JWT_SECRET=${{ secrets.JWT_SECRET }}"
+            echo "NEXTAUTH_SECRET=${{ secrets.NEXTAUTH_SECRET }}"
+            echo "NEXTAUTH_URL=${{ secrets.NEXTAUTH_URL }}"
+            echo "R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}"
+            echo "R2_SECRET_ACCESS_KEY=${{ secrets.R2_SECRET_ACCESS_KEY }}"
+            echo "R2_ENDPOINT=${{ secrets.R2_ENDPOINT }}"
+            echo "R2_BUCKET_NAME=${{ secrets.R2_BUCKET_NAME }}"
+            echo "R2_PUBLIC_URL=${{ secrets.R2_PUBLIC_URL }}"
+            echo "GOOGLE_CLIENT_EMAIL=${{ secrets.GOOGLE_CLIENT_EMAIL }}"
+            echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}"
+            echo "SPREADSHEET_ID=${{ secrets.SPREADSHEET_ID }}"
+            # Replace actual newlines with literal \n so dotenv reads it as one line
+            printf 'GOOGLE_PRIVATE_KEY=%s\n' "${GOOGLE_PRIVATE_KEY//$'\n'/\\n}"
+          } > .env
+
+      - name: Prepare deploy files
+        run: |
+          cp deploy/docker-compose.yml docker-compose.yml
+          cp deploy/deploy.sh deploy.sh
+          chmod +x deploy.sh
+
+      - name: Copy files to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: "app.tar.gz,.env,docker-compose.yml,deploy.sh"
+          target: "/opt/apps/world-partners"
+
+      - name: Run deploy script on VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            chmod +x /opt/apps/world-partners/deploy.sh
+            bash /opt/apps/world-partners/deploy.sh

@@ -4,3 +4,6 @@ SETUP_INSTRUCTIONS.md
 DEPLOYMENT_GUIDE.md
 README.md
 .next/
+*.sql
+backend/dist/
+context.md

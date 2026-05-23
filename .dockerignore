@@ -1,0 +1,11 @@
+node_modules/
+.next/
+backend/dist/
+.git/
+.env
+.env.*
+*.log
+*.sql
+deploy/
+docs/
+context.md

@@ -45,9 +45,7 @@ export default function Jobs() {
 
   const fetchJobs = async () => {
     try {
-      const response = await fetch(
-        `https://world-partner.com.np/api/jobs`
-      )
+      const response = await fetch(`/api/jobs`)
       if (response.ok) {
         const data = await response.json()
         setJobs(data)
