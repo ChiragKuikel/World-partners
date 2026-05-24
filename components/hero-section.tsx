@@ -1,13 +1,13 @@
 "use client";
-import { motion, AnimatePresence } from "framer-motion";
+import Image from "next/image";
+import { motion } from "framer-motion";
 import { useState, useEffect } from "react";
 
 const carouselImages = [
-  "./Hero1.jpg",
-  "./Hero3.jpg",
-  "./Hero4.jpg",
-  "./Hero2.jpg",
-
+  { src: "/Hero1.jpg", alt: "World Partner hero 1" },
+  { src: "/Hero3.jpg", alt: "World Partner hero 2" },
+  { src: "/Hero4.jpg", alt: "World Partner hero 3" },
+  { src: "/Hero2.jpg", alt: "World Partner hero 4" },
 ];
 
 export default function HeroSection() {
@@ -29,19 +29,23 @@ export default function HeroSection() {
     <section className="relative w-full h-96 sm:h-[500px] lg:h-[600px] overflow-hidden">
       {/* Carousel Background */}
       <div className="absolute inset-0">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={currentIndex}
-            className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-            style={{
-              backgroundImage: `url('${carouselImages[currentIndex]}')`,
-            }}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 1.2, ease: "easeInOut" }}
-          />
-        </AnimatePresence>
+        {carouselImages.map((image, index) => (
+          <div
+            key={image.src}
+            className="absolute inset-0 transition-opacity duration-1000 ease-in-out"
+            style={{ opacity: index === currentIndex ? 1 : 0 }}
+          >
+            <Image
+              src={image.src}
+              alt={image.alt}
+              fill
+              className="object-cover object-center"
+              priority={index === 0}
+              sizes="100vw"
+              quality={85}
+            />
+          </div>
+        ))}
       </div>
 
       {/* Semi-transparent overlay for text contrast - OPTIONAL */}
