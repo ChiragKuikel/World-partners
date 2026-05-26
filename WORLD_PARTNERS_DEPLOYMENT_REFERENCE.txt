@@ -1,0 +1,836 @@
+================================================================================
+  WORLD PARTNERS — COMPLETE DEPLOYMENT REFERENCE
+  Created: 2026-05-23
+  Project: github.com/ChiragKuikel/World-partners (private)
+================================================================================
+
+
+════════════════════════════════════════════════════════════════════════════════
+  1. THE APP
+════════════════════════════════════════════════════════════════════════════════
+
+A monolithic Node.js application where Express and Next.js run as ONE process.
+Express serves the REST API and hands all other requests to Next.js.
+
+  Frontend  : Next.js 16 + React 19 + Tailwind CSS 4
+  Backend   : Express.js + JWT auth + MySQL via mysql2
+  Auth      : NextAuth (credentials provider, admin login only)
+  Storage   : Cloudflare R2 (resumes + job images via @aws-sdk/client-s3)
+  Sheets    : Google Sheets API (job application form submissions)
+  Drive     : Google Drive (resume file uploads)
+  Entry     : node -r dotenv/config backend/dist/app.js
+  Port      : process.env.PORT || 3001
+
+Build process:
+  npm run build:frontend → next build (compiles React/Next.js into .next/)
+  npm run build:backend  → tsc -p backend/tsconfig.json (compiles TS → backend/dist/)
+  npm run build          → runs both sequentially
+
+
+════════════════════════════════════════════════════════════════════════════════
+  2. INFRASTRUCTURE DECISIONS (WHY WE CHOSE WHAT WE CHOSE)
+════════════════════════════════════════════════════════════════════════════════
+
+  VPS over shared hosting:
+    Was on cPanel shared hosting (Nest Nepal). Site was down, no users existed.
+    Moved to Sakura VPS for proper CI/CD control, Docker support, and to host
+    a second app in the future.
+
+  Sakura Internet Japan VPS v5 4G TK02:
+    4 vCPU, 4 GB RAM — enough for two Node apps + two MySQL containers + Nginx
+    with ~1.5 GB headroom.
+
+  Ubuntu 24.04 LTS (not Rocky Linux):
+    Sakura had Rocky Linux installed initially. We chose to reinstall Ubuntu 24.04
+    because: better Docker/Certbot community support, apt package manager is
+    simpler, and our runbook was already written for Ubuntu.
+
+  Docker + docker-compose (not bare Node.js):
+    Gives us a reproducible environment, easy rollbacks, and isolation between
+    the app and MySQL. Image is built in CI so the VPS never needs Node.js
+    installed directly.
+
+  MySQL inside Docker (not a managed DB service):
+    Cost — the VPS already exists, no need to pay for an external DB.
+    The MySQL container uses a named Docker volume so data persists across
+    container restarts and redeploys.
+
+  Nginx on the HOST (not inside Docker):
+    Nginx sits between the internet and the app container. It handles TLS
+    termination so the container never deals with SSL. This also makes it easy
+    to add a second app — just add another Nginx server block.
+
+  GitHub Actions for CI/CD (not a third-party service):
+    Free for public/private repos, tight GitHub integration, artifacts retained
+    90 days (used for rollback).
+
+  Image delivered as tar (not a registry like GHCR):
+    Simpler — no registry setup, no auth tokens. Build in CI, save as gzip tar,
+    scp to VPS, docker load. GHCR is deferred — only worth adding if multi-tag
+    rollbacks become important.
+
+  Multi-app ready from day one:
+    VPS will host a second unrelated app later. Structural decisions made:
+    - /opt/apps/<app-name>/ layout (not /opt/world-partners/)
+    - Each app = its own docker compose project, bridge network, named volumes
+    - Ports: WP = 3001, next app = 3002
+    - Nginx: one file per domain in sites-available/
+    - Certbot: independent cert per domain
+
+
+════════════════════════════════════════════════════════════════════════════════
+  3. PRE-DEPLOYMENT AUDIT (ISSUES FOUND AND FIXED)
+════════════════════════════════════════════════════════════════════════════════
+
+  Before writing any infra files, a full code audit was run. Findings:
+
+  CRITICAL — Fixed before deploy:
+  ─────────────────────────────
+
+  Issue 1: Auth route using wrong env var for backend API calls
+    File   : app/api/auth/[...nextauth]/route.ts line 5
+    Was    : const API_URL = process.env.NEXTAUTH_URL
+    Problem: This is a SERVER-SIDE call. NEXTAUTH_URL is the public-facing
+             auth callback URL (https://world-partner.com.np). Using it as the
+             backend API target means the server makes a request OUT through the
+             public internet and back in — which fails before DNS is live and
+             adds unnecessary latency forever.
+    Fix    : const API_URL = process.env.BACKEND_URL || "http://localhost:3001"
+             Since Express and Next.js run in the same process on port 3001,
+             the server-side auth call can reach the backend via localhost.
+             No new secret needed — the fallback covers all cases.
+
+  Issue 2: Hardcoded production URLs in client-side pages
+    Files  : app/jobs/page.tsx line 49
+             app/jobs/[id]/page.tsx lines 68 and 120
+    Was    : fetch("https://world-partner.com.np/api/jobs")
+    Problem: These are "use client" components so they run in the browser —
+             not a build-time issue. But hardcoding the domain means they break
+             in local development.
+    Fix    : fetch("/api/jobs") — relative URLs work fine in the browser
+             and are cleaner across all environments.
+
+  NOT ISSUES (audited but left as-is):
+  ─────────────────────────────────────
+
+  - next.config.mjs has typescript.ignoreBuildErrors: true
+    Intentional — ensures build succeeds despite TS warnings.
+
+  - next.config.mjs has images.unoptimized: true
+    Correct for self-hosted Docker — avoids Vercel image optimization dependency.
+
+  - @vercel/analytics imported in app/layout.tsx
+    Is a no-op outside Vercel — does nothing, causes no errors. Left as-is.
+
+  - cors({ origin: true }) in backend/app.ts
+    Accepts all origins. Fine for this use case.
+
+  - robots.ts and sitemap.ts have hardcoded domain
+    Correct behavior — these SHOULD have the production domain hardcoded.
+
+  - No SMTP/Nodemailer in the codebase
+    The package.json lists nodemailer but it is NEVER imported or used anywhere.
+    No SMTP secrets needed.
+
+  .gitignore fixes:
+    Added: *.sql (to exclude Dump20251221.sql from git)
+    Added: backend/dist/ (compiled output, shouldn't be in git)
+    Added: context.md (deployment planning doc, sensitive)
+
+
+════════════════════════════════════════════════════════════════════════════════
+  4. FILES CREATED — FULL EXPLANATION
+════════════════════════════════════════════════════════════════════════════════
+
+  ── Dockerfile ──────────────────────────────────────────────────────────────
+
+  Multi-stage build to keep the final image lean.
+
+  Stage 1 — deps (node:22-alpine):
+    COPY package.json package-lock.json
+    RUN npm ci
+    Installs ALL dependencies (including devDeps like typescript).
+    Cached separately so a code-only change doesn't re-download packages.
+
+  Stage 2 — build (node:22-alpine):
+    COPY --from=deps node_modules
+    COPY . .          ← copies the full repo
+    RUN npm run build ← runs next build + tsc
+    Produces: .next/ (Next.js output) and backend/dist/ (compiled JS)
+
+  Stage 3 — runtime (node:22-alpine):
+    COPY package.json package-lock.json
+    RUN npm ci --omit=dev    ← prod deps only, no typescript/eslint etc
+    COPY --from=build .next
+    COPY --from=build backend/dist
+    COPY --from=build public
+    COPY --from=build next.config.mjs
+    EXPOSE 3001
+    CMD ["node", "-r", "dotenv/config", "backend/dist/app.js"]
+
+  Why node:22-alpine: smallest official Node image, matches Node 22 LTS.
+  Why multi-stage: final image only has prod deps + compiled output.
+    No source TypeScript, no devDeps, no .git. Much smaller and more secure.
+
+  Why "node -r dotenv/config backend/dist/app.js":
+    -r dotenv/config loads the .env file before any app code runs.
+    The .env is placed in the working directory (/app) by the deploy job.
+    backend/app.ts uses path.join(__dirname, '..', '..') to find the Next.js
+    root — from /app/backend/dist/ going up two levels = /app. Correct.
+
+  ── .dockerignore ───────────────────────────────────────────────────────────
+
+  Excludes from Docker build context (speeds up build, reduces image size):
+    node_modules/   — reinstalled inside container
+    .next/          — rebuilt inside container
+    backend/dist/   — recompiled inside container
+    .git/           — not needed
+    .env / .env.*   — secrets never go into the image
+    *.sql           — dump files stay local
+    deploy/         — infra files not needed in image
+    docs/           — documentation not needed in image
+    context.md      — planning doc not needed
+
+  ── deploy/docker-compose.yml ───────────────────────────────────────────────
+
+  Defines the two services that run on the VPS.
+
+  Service: app
+    image: world-partners:latest       ← loaded from the tar by deploy.sh
+    ports: "127.0.0.1:3001:3001"       ← bound to loopback ONLY, not public
+    env_file: .env                     ← reads /opt/apps/world-partners/.env
+    depends_on: mysql (healthy)        ← waits for MySQL healthcheck to pass
+    restart: unless-stopped            ← auto-restarts on crash or VPS reboot
+    network: internal                  ← internal bridge, no direct internet
+
+  Service: mysql
+    image: mysql:8
+    environment: reads MYSQL_ROOT_PASSWORD, DB_NAME, DB_USER, DB_PASSWORD
+                 from ${} variables which come from the .env file
+    volumes: mysql_data:/var/lib/mysql ← named volume, persists across restarts
+    networks: internal                 ← NOT exposed to host at all
+    healthcheck: mysqladmin ping       ← app waits for this before starting
+
+  Why mysql has NO ports mapping:
+    MySQL is internal only. Nothing outside Docker can reach it. The app
+    connects via the service name "mysql" on the internal network.
+
+  Named volume "world-partners_mysql_data":
+    Data survives container removal. Only removed if you run "down -v".
+
+  ── deploy/nginx/world-partner.com.np.conf ──────────────────────────────────
+
+  Two server blocks:
+
+  Block 1 — HTTP (port 80):
+    Handles Certbot ACME challenge at /.well-known/acme-challenge/
+    (Certbot needs this to verify domain ownership for TLS cert issuance)
+    Redirects all other HTTP traffic to HTTPS with 301 permanent redirect.
+
+  Block 2 — HTTPS (port 443):
+    ssl_certificate / ssl_certificate_key: Let's Encrypt cert paths.
+    include options-ssl-nginx.conf: Certbot's recommended SSL settings
+      (cipher suites, protocols). These files are created by Certbot.
+    client_max_body_size 50m: matches Express body-parser limit of 50mb
+      (needed for resume uploads).
+    proxy_pass http://127.0.0.1:3001: forwards all requests to the app.
+    proxy_set_header Upgrade / Connection: enables WebSocket support.
+    X-Real-IP / X-Forwarded-For: passes client IP to the app.
+    X-Forwarded-Proto https: tells the app it's behind HTTPS.
+
+  NOTE: On the VPS, this file is PASTED directly (not copied from repo).
+  The repo is not cloned on the VPS — files arrive via SCP from CI.
+  During initial setup, only the HTTP block was used. Certbot added the
+  SSL block automatically when certbot --nginx was run.
+
+  ── deploy/deploy.sh ────────────────────────────────────────────────────────
+
+  Runs on the VPS via SSH during every CI deploy. Steps:
+
+  1. docker load < /opt/apps/world-partners/app.tar.gz
+     Loads the new image from the tar that was just SCPed.
+     If image already exists with same tag, it gets replaced.
+
+  2. docker compose -p world-partners up -d --remove-orphans
+     Restarts the app container with the new image.
+     MySQL container is unaffected (image unchanged, named volume persists).
+     --remove-orphans: removes containers for services no longer in compose file.
+     -p world-partners: explicit project name (ensures consistent naming).
+
+  3. docker image prune -f
+     Removes dangling images (old versions no longer tagged).
+     Keeps disk usage in check.
+
+  set -euo pipefail at top: script exits immediately on any error,
+  treats unset variables as errors, and fails on pipe errors.
+
+  ── .github/workflows/deploy.yml ────────────────────────────────────────────
+
+  Trigger: push to main branch.
+
+  Job 1 — build:
+    actions/checkout@v4           : checks out the repo
+    actions/setup-node@v4         : installs Node 22, enables npm cache
+    npm ci                        : installs exact deps from package-lock.json
+    docker build -t world-partners:latest . : builds the multi-stage image
+    docker save | gzip > app.tar.gz : saves and compresses the image
+    actions/upload-artifact@v4    : stores app.tar.gz for 90 days
+
+  Job 2 — deploy (needs: build):
+    actions/checkout@v4           : needs the repo for deploy/ files
+    actions/download-artifact@v4  : downloads app.tar.gz from build job
+
+    Render .env step:
+      Uses { echo "KEY=value" } > .env pattern.
+      GOOGLE_PRIVATE_KEY is handled specially via env: block because it may
+      contain actual newlines (PEM key format). The bash parameter expansion
+      ${GOOGLE_PRIVATE_KEY//$'\n'/\\n} converts real newlines to literal \n
+      so the .env file stays single-line per variable (dotenv requirement).
+      The app already handles this with .replace(/\\n/g, '\n') in the code.
+      DB_HOST is hardcoded as "mysql" (compose service name) — NOT from secrets.
+
+    Prepare deploy files step:
+      cp deploy/docker-compose.yml docker-compose.yml
+      cp deploy/deploy.sh deploy.sh
+      Flattens files to workspace root so SCP puts them directly in target dir.
+
+    appleboy/scp-action@v0.1.7:
+      SCPs app.tar.gz + .env + docker-compose.yml + deploy.sh
+      to /opt/apps/world-partners on the VPS.
+
+    appleboy/ssh-action@v1.0.3:
+      SSHs into VPS, runs deploy.sh.
+
+  ── docs/VPS_SETUP.md ───────────────────────────────────────────────────────
+
+  One-time runbook for setting up the VPS from scratch.
+  Covers: user creation, SSH hardening, firewall, Docker install,
+  Nginx + Certbot, app directory, DNS, GitHub secrets, first deploy,
+  SQL dump import, and DNS cutover.
+
+  ── .gitattributes ──────────────────────────────────────────────────────────
+
+  Forces LF line endings for shell scripts and Docker files.
+  Without this, Windows git would convert to CRLF, which breaks bash scripts
+  when they run on the Linux VPS. Added after seeing CRLF warnings on commit.
+  Applies to: *.sh, Dockerfile, .dockerignore, docker-compose.yml, *.yml workflows.
+
+
+════════════════════════════════════════════════════════════════════════════════
+  5. VPS SETUP — EVERY COMMAND EXECUTED AND WHY
+════════════════════════════════════════════════════════════════════════════════
+
+  ── OS Installation ──────────────────────────────────────────────────────────
+
+  Done via Sakura control panel (web UI):
+    Selected Ubuntu 24.04 amd64
+    Admin username: ubuntu (Sakura's default for Ubuntu, like AWS ec2-user)
+    Set admin password (emergency fallback)
+    Added personal SSH public key during install
+    Added packet filter rules: SSH (22), HTTP (80), HTTPS (443)
+
+  Why reinstall: Sakura had Rocky Linux (RHEL-based, uses dnf + firewalld).
+  Switched to Ubuntu to match the runbook (apt-get, ufw, better Docker docs).
+
+  ── Step 1: SSH in ───────────────────────────────────────────────────────────
+
+  ssh ubuntu@160.16.132.98
+  Why ubuntu not root: Sakura's Ubuntu sets up 'ubuntu' as the admin user.
+  Root SSH may be disabled by default on Ubuntu cloud images.
+
+  ── Step 2: Create deploy user ───────────────────────────────────────────────
+
+  adduser deploy
+  Why: Never run apps as root. The deploy user is a dedicated non-root user
+  that owns the app directory and runs Docker commands. Limits blast radius
+  if the app or deploy process is compromised.
+
+  usermod -aG sudo deploy
+  Why: deploy needs sudo for systemctl, nginx, certbot. Adding to sudo group
+  gives controlled privilege escalation rather than permanent root.
+
+  mkdir -p /home/deploy/.ssh
+  echo "ssh-ed25519 AAAA..." >> /home/deploy/.ssh/authorized_keys
+  chmod 700 /home/deploy/.ssh
+  chmod 600 /home/deploy/.ssh/authorized_keys
+  chown -R deploy:deploy /home/deploy/.ssh
+  Why: SSH key auth requires these exact permissions. If .ssh is 755 or
+  authorized_keys is 644, sshd REJECTS the key silently.
+
+  sed -i 's/^PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config
+  sed -i 's/^PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+  systemctl reload sshd
+  Why: Disabling root SSH prevents brute-force root login attempts.
+  Disabling password auth means only SSH keypairs can authenticate — no
+  password guessing attacks possible.
+
+  ── Step 3: Firewall ─────────────────────────────────────────────────────────
+
+  Done via Sakura packet filter (web UI) during OS install.
+  Rules added: TCP 22 (SSH), TCP 80 (HTTP), TCP 443 (HTTPS)
+  Why packet filter instead of UFW: equivalent result, and Sakura's filter
+  sits at the network level (before traffic hits the server).
+
+  ── Step 4: Install Docker ───────────────────────────────────────────────────
+
+  apt-get update
+  Why: refresh package lists before installing anything.
+
+  apt-get install -y ca-certificates curl
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+    -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  Why: Docker is not in Ubuntu's default repos. We add Docker's official apt
+  repository with GPG signature verification to ensure package authenticity.
+
+  echo "deb [arch=...] https://download.docker.com/linux/ubuntu ..." \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update
+  apt-get install -y docker-ce docker-ce-cli containerd.io \
+    docker-buildx-plugin docker-compose-plugin
+  Why: docker-ce = Docker Engine, docker-compose-plugin = "docker compose"
+  command (v2, no hyphen). We need the compose plugin for docker compose up.
+
+  usermod -aG docker deploy
+  Why: By default only root can run docker. Adding deploy to the docker group
+  lets deploy run docker commands without sudo.
+  NOTE: Must log out and back in for group change to take effect.
+
+  ── Step 5: Install Nginx + Certbot ──────────────────────────────────────────
+
+  apt-get install -y nginx certbot python3-certbot-nginx
+  Why nginx: reverse proxy between internet and the app container. Handles
+  TLS termination, HTTP→HTTPS redirect, client_max_body_size.
+  Why certbot: free TLS certs from Let's Encrypt. python3-certbot-nginx is
+  the Nginx plugin that automates cert issuance and config modification.
+
+  systemctl enable nginx
+  Why: ensures Nginx starts automatically on VPS reboot.
+
+  ── Step 6: Create app directory ─────────────────────────────────────────────
+
+  mkdir -p /opt/apps/world-partners
+  Why /opt/apps/world-partners/ and not /home/deploy/ or /var/www/:
+    /opt is the Linux convention for optional/third-party software.
+    /opt/apps/<name>/ layout means a second app is /opt/apps/<other>/ — sibling,
+    no restructuring needed later.
+
+  chown deploy:deploy /opt/apps/world-partners
+  Why: GitHub Actions SSHes as deploy and SCPs files here. The deploy user
+  must own the directory to write files into it.
+
+  ── Step 7: Configure Nginx ──────────────────────────────────────────────────
+
+  First attempt (mistake): pasted the full config with BOTH HTTP and HTTPS
+  server blocks. nginx -t failed with:
+    "open() /etc/letsencrypt/options-ssl-nginx.conf failed (2: No such file)"
+  Why it failed: the HTTPS block references cert files that don't exist yet
+  (Certbot hasn't run). Nginx tries to validate all server blocks on startup.
+
+  Fix: pasted HTTP-only config (just the port 80 block):
+
+  sudo tee /etc/nginx/sites-available/world-partner.com.np << 'EOF'
+  server {
+      listen 80;
+      server_name world-partner.com.np;
+      location /.well-known/acme-challenge/ { root /var/www/html; }
+      location / { return 301 https://$host$request_uri; }
+  }
+  EOF
+  Why tee: writes to a file that requires sudo. "tee" reads stdin and writes
+  to the file with elevated privileges.
+  Why << 'EOF' (single-quoted): prevents shell expansion inside the heredoc.
+  Why sites-available + symlink to sites-enabled: Nginx convention. Keeps
+  all configs in sites-available; symlinks activate them. Easy to disable a
+  site by removing the symlink without deleting the config.
+
+  sudo ln -s /etc/nginx/sites-available/world-partner.com.np \
+             /etc/nginx/sites-enabled/
+  Why symlink not copy: changes to the original file take effect without
+  re-linking. Standard Nginx pattern.
+
+  sudo nginx -t
+  Why: always test config before reloading. A bad config will crash Nginx
+  on reload, taking down all sites.
+
+  sudo systemctl reload nginx
+  Why reload not restart: reload applies new config without dropping existing
+  connections. Restart would briefly interrupt all connections.
+
+  ── Step 8: DNS via Cloudflare ───────────────────────────────────────────────
+
+  Problem: registrar showed "Strictly prohibited using IP address" and
+  "Nameserver should be proper FQDN" — registrar required FQDN nameservers,
+  could not set A records directly.
+
+  Solution: Use Cloudflare free DNS.
+    1. Added world-partner.com.np to Cloudflare (free plan)
+    2. Cloudflare assigned two nameservers (FQDNs like xxx.ns.cloudflare.com)
+    3. At registrar: set nameservers to Cloudflare's FQDNs (these ARE FQDNs)
+    4. In Cloudflare DNS: added A record @ → 160.16.132.98, DNS only (grey cloud)
+
+  Why "DNS only" not proxied (grey cloud not orange):
+    Orange cloud would route traffic through Cloudflare's proxy network.
+    Grey cloud = straight DNS, traffic goes directly to 160.16.132.98.
+    Either works, but DNS-only is simpler and more transparent.
+
+  ── Step 9: GitHub Secrets ───────────────────────────────────────────────────
+
+  Added via GitHub → repo → Settings → Secrets and variables → Actions:
+
+    SSH_HOST              = 160.16.132.98
+    SSH_USER              = deploy
+    SSH_PRIVATE_KEY       = contents of ~/.ssh/world-partners-deploy (PRIVATE key)
+    DB_USER               = worldpartn_Root
+    DB_PASSWORD           = Worldpartner1234*
+    DB_NAME               = worldpartn_world_partner
+    MYSQL_ROOT_PASSWORD   = (set by user)
+    JWT_SECRET            = (long hex string)
+    NEXTAUTH_SECRET       = (base64 string)
+    NEXTAUTH_URL          = https://world-partner.com.np
+    R2_ACCESS_KEY_ID      = fe4dbd1fef136347d1a347be2516563a
+    R2_SECRET_ACCESS_KEY  = 11c58aa4797077ec6acd4dff85dca4e1e1e21b15f62c4ed38bd85ad1f6116ddd
+    R2_ENDPOINT           = https://ae727b823161b9f5e2f0c115c7f18a75.r2.cloudflarestorage.com
+    R2_BUCKET_NAME        = world-partners
+    R2_PUBLIC_URL         = https://r2.worldpartners.com
+    GOOGLE_CLIENT_EMAIL   = (service account email)
+    GOOGLE_PRIVATE_KEY    = (PEM key, stored single-line with literal \n)
+    GOOGLE_DRIVE_FOLDER_ID= (folder ID from Drive URL)
+    SPREADSHEET_ID        = (sheet ID from Sheets URL)
+
+  Generate deploy SSH keypair (run on local machine):
+    ssh-keygen -t ed25519 -f ~/.ssh/world-partners-deploy -C "gh-actions-deploy"
+    Why ed25519: modern elliptic curve, smaller and more secure than RSA.
+    Why dedicated key: separate from personal keys, easy to revoke if needed.
+
+  Add public key to VPS:
+    cat ~/.ssh/world-partners-deploy.pub
+    → copy output
+    On VPS: echo "ssh-ed25519 AAAA..." >> /home/deploy/.ssh/authorized_keys
+
+  Add private key to GitHub:
+    cat ~/.ssh/world-partners-deploy
+    → copy ENTIRE output including BEGIN/END lines
+    → paste as SSH_PRIVATE_KEY secret
+
+  Why private key in GitHub, public key on VPS:
+    SSH works by: client proves it has the private key, server checks against
+    stored public key. GitHub Actions acts as the SSH client, so it needs
+    the private key. The VPS stores only the public key.
+
+
+════════════════════════════════════════════════════════════════════════════════
+  6. DEPLOYMENT — EVERY COMMAND AND WHAT HAPPENED
+════════════════════════════════════════════════════════════════════════════════
+
+  ── Git commit and push ───────────────────────────────────────────────────────
+
+  git rm --cached -f context.md
+  Why: context.md was already staged from a previous commit but we added it
+  to .gitignore. --cached removes it from git tracking without deleting the
+  file. -f forced because it had staged changes.
+
+  git add .gitignore next-env.d.ts \
+    "app/api/auth/[...nextauth]/route.ts" \
+    "app/jobs/[id]/page.tsx" app/jobs/page.tsx \
+    .dockerignore Dockerfile deploy/ docs/ .github/
+  Why specific files not "git add .": avoids accidentally staging sensitive
+  files like .env or large files.
+
+  git commit -m "Add Docker + CI/CD infrastructure..."
+  git push
+  → Triggered GitHub Actions workflow automatically.
+
+  ── First Actions run — failure 1: eslint not found ──────────────────────────
+
+  Error: sh: 1: eslint: not found (exit code 127)
+  Why: package.json has a "lint" script running "eslint ." but eslint is not
+  in devDependencies. The package was configured but never installed.
+  Fix: removed the lint step from deploy.yml. Can add eslint properly later.
+
+  git add .github/workflows/deploy.yml
+  git commit -m "Remove lint step — eslint not installed in project"
+  git push
+
+  ── Second Actions run — failure 2: SSH authentication failed ────────────────
+
+  Error: ssh: handshake failed: ssh: unable to authenticate,
+         attempted methods [none publickey], no supported methods remain
+  Why: SSH_PRIVATE_KEY in GitHub did not match the public key on the VPS,
+       OR the public key wasn't in authorized_keys, OR key was pasted
+       incorrectly (missing BEGIN/END lines).
+  Fix: re-pasted the complete private key into SSH_PRIVATE_KEY secret,
+       verified public key was in /home/deploy/.ssh/authorized_keys.
+
+  ── Actions run — SUCCESS ────────────────────────────────────────────────────
+
+  Both build and deploy jobs passed. Containers came up on the VPS.
+
+  ── Verify containers running ────────────────────────────────────────────────
+
+  docker compose -p world-partners ps
+  Output showed both containers Up:
+    world-partners-app   (Up 6 minutes)
+    world-partners-mysql (Up 6 minutes, healthy)
+
+  docker inspect world-partners-mysql | grep MYSQL_ROOT_PASSWORD
+  Why: verified the password the container was actually initialized with.
+  Output: "MYSQL_ROOT_PASSWORD=Worldpartner1234*"
+
+  ── SQL dump import ───────────────────────────────────────────────────────────
+
+  From local machine:
+    scp -i ~/.ssh/world-partners-deploy Dump20251221.sql deploy@160.16.132.98:/tmp/
+  Why /tmp/: temporary location, cleaned up after import. Not kept permanently.
+
+  First import attempt (failed):
+    docker compose -p world-partners exec -T mysql \
+      mysql -uroot -p"Worldpartner1234*" worldpartn_world_partner < /tmp/Dump20251221.sql
+    Error: ERROR 1045 (28000): Access denied for user 'root'@'localhost'
+    Why it failed: The MySQL data volume was initialized during an EARLIER
+    failed deploy attempt with a DIFFERENT or missing password. MySQL sets
+    root password only ONCE on first initialization — env var changes after
+    that have no effect on the stored password.
+
+  Reset volume and reinitialize:
+    docker compose -p world-partners down -v
+    Why -v: removes the named volume (mysql_data). Without -v, down only
+    stops containers — the volume (and its wrong password) persists.
+    Without -v this would NOT have fixed the password problem.
+
+    cd /opt/apps/world-partners
+    docker compose -p world-partners up -d
+    Why cd first: docker compose looks for docker-compose.yml in the CURRENT
+    directory. Running from /home/deploy/ gives "no configuration file provided".
+    Must always cd to /opt/apps/world-partners before running compose commands.
+
+    sleep 15 (wait for MySQL healthcheck to pass)
+
+  Successful import:
+    docker compose -p world-partners exec -T mysql \
+      mysql -uroot -p'Worldpartner1234*' worldpartn_world_partner < /tmp/Dump20251221.sql
+    Why single quotes: * in double quotes is technically safe in bash, but
+    single quotes guarantee no shell interpretation of any special characters.
+    Best practice for passwords with special chars.
+
+    rm /tmp/Dump20251221.sql
+    Why: clean up — dump contains all DB data, shouldn't linger in /tmp.
+
+
+════════════════════════════════════════════════════════════════════════════════
+  7. CREDENTIALS REFERENCE
+════════════════════════════════════════════════════════════════════════════════
+
+  VPS
+  ───
+  IP                  : 160.16.132.98
+  SSH user            : deploy
+  SSH key (local)     : ~/.ssh/world-partners-deploy
+  ubuntu user password: (set during Sakura reinstall — keep offline)
+
+  Database
+  ────────
+  DB_HOST             : mysql  ← Docker service name, NOT localhost
+  DB_NAME             : worldpartn_world_partner
+  DB_USER             : worldpartn_Root
+  DB_PASSWORD         : Worldpartner1234*
+  MYSQL_ROOT_PASSWORD : check with: cat /opt/apps/world-partners/.env | grep MYSQL_ROOT
+
+  IMPORTANT: DB_HOST must always be "mysql" (the compose service name).
+  "localhost" was the old cPanel value. Inside Docker, containers reach
+  each other by service name, not localhost.
+
+  Auth
+  ────
+  JWT_SECRET          : 2c6faabc018c400b951efde0f21ef4a8d9b5a138bb052dc3c88d6b897a2a80b9de63abb32c32120cb6723c004312ef41d67088d324c68fe6fff2ffdc2242954bPS
+  NEXTAUTH_SECRET     : blS2AArGlYh8YGlQNQJlaB1yTJO+5TEra+jrR0p9++U=
+  NEXTAUTH_URL        : https://world-partner.com.np
+
+  Cloudflare R2
+  ─────────────
+  R2_ACCESS_KEY_ID    : fe4dbd1fef136347d1a347be2516563a
+  R2_SECRET_ACCESS_KEY: 11c58aa4797077ec6acd4dff85dca4e1e1e21b15f62c4ed38bd85ad1f6116ddd
+  R2_ENDPOINT         : https://ae727b823161b9f5e2f0c115c7f18a75.r2.cloudflarestorage.com
+  R2_BUCKET_NAME      : world-partners
+  R2_PUBLIC_URL       : https://r2.worldpartners.com
+
+  Google (from GitHub secrets)
+  ────────────────────────────
+  GOOGLE_CLIENT_EMAIL   : (in GitHub secrets)
+  GOOGLE_PRIVATE_KEY    : (in GitHub secrets — single line with literal \n)
+  GOOGLE_DRIVE_FOLDER_ID: (in GitHub secrets)
+  SPREADSHEET_ID        : (in GitHub secrets)
+
+  All secrets are stored in:
+  GitHub → ChiragKuikel/World-partners → Settings → Secrets and variables → Actions
+
+
+════════════════════════════════════════════════════════════════════════════════
+  8. THE ONE REMAINING STEP
+════════════════════════════════════════════════════════════════════════════════
+
+  WAITING ON: DNS propagation
+  Cloudflare nameservers were set at the registrar. Waiting for global
+  propagation (can take minutes to a few hours).
+
+  Check if ready:
+    dig world-partner.com.np +short
+    → Must return: 160.16.132.98
+
+  Once DNS resolves, SSH in and run Certbot:
+    ssh deploy@160.16.132.98
+    sudo certbot --nginx -d world-partner.com.np
+
+  What Certbot does:
+    1. Makes an HTTP request to world-partner.com.np/.well-known/acme-challenge/
+       to verify you control the domain (ACME HTTP challenge)
+    2. Issues a Let's Encrypt TLS certificate
+    3. Automatically edits /etc/nginx/sites-available/world-partner.com.np
+       to add the full HTTPS server block with cert paths
+    4. Sets up a cron job for auto-renewal (certs expire every 90 days)
+
+  Verify auto-renewal works:
+    sudo certbot renew --dry-run
+
+  After this: https://world-partner.com.np is live.
+  Test: curl https://world-partner.com.np/health
+  Expected: {"status":"ok"}
+
+
+════════════════════════════════════════════════════════════════════════════════
+  9. HOW TO DEPLOY GOING FORWARD
+════════════════════════════════════════════════════════════════════════════════
+
+  Normal deploy:
+    git add .
+    git commit -m "your message"
+    git push
+    → GitHub Actions triggers automatically → ~5 mins → live
+
+  Watch it:
+    github.com/ChiragKuikel/World-partners/actions
+
+  Rollback:
+    GitHub → Actions → find last good run → Re-run jobs → Re-run deploy only
+    (artifact stored 90 days — after that, must re-push the old code)
+
+
+════════════════════════════════════════════════════════════════════════════════
+  10. USEFUL COMMANDS — DAY TO DAY
+════════════════════════════════════════════════════════════════════════════════
+
+  SSH in:
+    ssh deploy@160.16.132.98
+    (or: ssh -i ~/.ssh/world-partners-deploy deploy@160.16.132.98)
+
+  ALWAYS cd first before running docker compose:
+    cd /opt/apps/world-partners
+
+  Check containers:
+    docker compose -p world-partners ps
+
+  App logs (live):
+    docker logs world-partners-app -f
+
+  App logs (last 100 lines):
+    docker logs world-partners-app --tail 100
+
+  Restart app only:
+    docker compose -p world-partners restart app
+
+  Stop all:
+    docker compose -p world-partners down
+
+  Start all (if stopped):
+    cd /opt/apps/world-partners
+    docker compose -p world-partners up -d
+
+  MySQL shell:
+    docker compose -p world-partners exec mysql mysql -uroot -p'MYSQL_ROOT_PASSWORD'
+
+  Check Nginx config:
+    sudo nginx -t
+
+  Reload Nginx:
+    sudo systemctl reload nginx
+
+  Nginx error log:
+    sudo tail -f /var/log/nginx/error.log
+
+  Check disk usage:
+    df -h
+    docker system df
+
+  Free up disk (remove old images):
+    docker system prune -f
+
+
+════════════════════════════════════════════════════════════════════════════════
+  11. TROUBLESHOOTING
+════════════════════════════════════════════════════════════════════════════════
+
+  502 Bad Gateway:
+    App container is down or crashed.
+    docker compose -p world-partners ps         ← check status
+    docker logs world-partners-app --tail 50    ← check why it crashed
+    docker compose -p world-partners restart app ← restart it
+
+  Deploy fails — SSH auth error:
+    Re-paste SSH_PRIVATE_KEY in GitHub secrets.
+    Must include -----BEGIN OPENSSH PRIVATE KEY----- and -----END----- lines.
+    Verify: cat /home/deploy/.ssh/authorized_keys (public key must be there)
+
+  Deploy fails — other error:
+    Check Actions log on GitHub for which step failed and why.
+
+  MySQL access denied on import:
+    Volume was initialized with wrong password. Reset:
+    cd /opt/apps/world-partners
+    docker compose -p world-partners down -v    ← -v deletes the volume
+    docker compose -p world-partners up -d
+    (wait 15 seconds)
+    then retry import with single-quoted password
+
+  VPS rebooted — containers not running:
+    restart: unless-stopped in compose handles this automatically.
+    If not: cd /opt/apps/world-partners && docker compose -p world-partners up -d
+
+  SSL cert expired (shouldn't happen — auto-renews):
+    sudo certbot renew --force-renewal
+
+
+════════════════════════════════════════════════════════════════════════════════
+  12. DEFERRED — NOT SET UP YET
+════════════════════════════════════════════════════════════════════════════════
+
+  - Nightly MySQL backup to Cloudflare R2 (mysqldump + rclone cron)
+  - Uptime monitoring (UptimeRobot free tier, monitor /health endpoint)
+  - Log aggregation
+  - Staging environment
+  - Image registry (GHCR) — only if multi-version rollbacks needed
+  - ESLint setup (removed from CI because eslint not in devDependencies)
+
+
+════════════════════════════════════════════════════════════════════════════════
+  13. ADDING A SECOND APP (FUTURE)
+════════════════════════════════════════════════════════════════════════════════
+
+  VPS is structured for this from day one. Steps:
+
+  1. mkdir -p /opt/apps/<other-app> && chown deploy:deploy /opt/apps/<other-app>
+  2. New docker-compose.yml with port 127.0.0.1:3002:3002
+  3. sudo tee /etc/nginx/sites-available/<other-domain> (new server blocks)
+  4. sudo ln -s /etc/nginx/sites-available/<other-domain> /etc/nginx/sites-enabled/
+  5. sudo nginx -t && sudo systemctl reload nginx
+  6. sudo certbot --nginx -d <other-domain>
+  7. CI lives in the other app's own repo/workflow, deploys to /opt/apps/<other-app>/
+
+  No changes needed to the World Partners setup.
+
+================================================================================
+  END OF DOCUMENT
+  Keep this file secure — it contains production credentials.
+  Do NOT commit to git. Do NOT share publicly.
+  Location: C:\Projects\WP\WORLD_PARTNERS_DEPLOYMENT_REFERENCE.txt
+================================================================================
