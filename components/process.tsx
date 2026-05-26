@@ -107,12 +107,11 @@ export default function ProcessFlowSection() {
         <div className="absolute inset-0 z-0">
           {/* Option 1: Use a local image */}
           <Image
-            src="./Trial3.jpg" // Add your image to public/images/
+            src="/Trial3.jpg"
             alt="Japan background"
             fill
             className="object-cover"
             priority
-            
             sizes="100vw"
           />
           {/* Option 3: Fallback gradient if image doesn't load */}

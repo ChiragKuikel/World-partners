@@ -1,5 +1,6 @@
 "use client"
 import React, { useState } from 'react';
+import Image from 'next/image';
 
 interface Leader {
   id: number;
@@ -44,7 +45,7 @@ Together, let's continue to grow and build
 a better future.
 `,
       email: "ramesh@worldpartners.com",
-      imageUrl: "./CEO1.jpeg",
+      imageUrl: "/CEO1.jpeg",
       logo:"/CroppedLogo.jpeg",
     },
     {
@@ -59,7 +60,7 @@ By utilizing the bridge we have established between Nepal and Japan through the 
 
 Furthermore, after your arrival in Japan, we will provide our fullest support to ensure that you genuinely feel, "I am truly glad I came to Japan."`,
       email: "sita@worldpartners.com",
-      imageUrl: "./CEO2.jpg",
+      imageUrl: "/CEO2.jpg",
       logo:"/GlowingLogo.jpeg",
     }
   ];
@@ -86,11 +87,13 @@ Furthermore, after your arrival in Japan, we will provide our fullest support to
             {/* Upper Section - Map/Image */}
             <div className="mb-10 md:mb-8">
               <div className="max-w-5xl mx-auto">
-                <div className="relative rounded-xl overflow-hidden shadow-lg border border-teal-200">
-                  <img
-                    src="./Map1.png"
+                <div className="relative rounded-xl overflow-hidden shadow-lg border border-teal-200 h-48 sm:h-56 md:h-[344px]">
+                  <Image
+                    src="/Map1.png"
                     alt="World Map"
-                    className="w-full h-48 sm:h-56 md:h-86 object-contain sm:object-cover"
+                    fill
+                    className="object-contain sm:object-cover"
+                    priority
                   />
                   {/* Optional overlay with teal tint */}
                   <div className="absolute inset-0 bg-teal-900/5 pointer-events-none"></div>
@@ -106,16 +109,17 @@ Furthermore, after your arrival in Japan, we will provide our fullest support to
                   {/* Profile Image */}
                   <div className="relative mb-8">
                     <div className="relative">
-                      <div className="w-34 h-34 md:w-42 md:h-42 rounded-full overflow-hidden border-4 border-white shadow-2xl ring-2 ring-teal-100">
-                        <img
+                      <div className="relative w-34 h-34 md:w-42 md:h-42 rounded-full overflow-hidden border-4 border-white shadow-2xl ring-2 ring-teal-100">
+                        <Image
                           src={leader.imageUrl}
                           alt={leader.name}
-                          className="w-full h-full object-cover transform scale-125  hover:scale-105 transition-transform duration-300"
+                          fill
+                          className="object-cover transform scale-125 hover:scale-105 transition-transform duration-300"
                         />
                       </div>
                       {/* Updated logo to match teal color scheme */}
-                      <div className="absolute -bottom-4 -right-4 w-14 h-14  rounded-full border-3 border-white shadow-lg flex items-center justify-center overflow-hidden bg-white ">
-                        <img src={leader.logo} className='object-contain' />
+                      <div className="absolute -bottom-4 -right-4 w-14 h-14 rounded-full border-3 border-white shadow-lg overflow-hidden bg-white">
+                        <Image src={leader.logo} alt={`${leader.name} logo`} fill className='object-contain' />
                       </div>
                     </div>
                   </div>

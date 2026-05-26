@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useState, useEffect, useRef } from "react";
 import { Menu, X, ChevronDown } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -82,8 +83,8 @@ export default function Navbar() {
             transition={{ duration: 0.4 }}
           >
             <Link href="/" className="flex items-center gap-2">
-               <div className="w-10 h-10 flex items-center justify-center">
-                 <img src='/Logo.png' alt="World Partner Logo" /> 
+               <div className="relative w-10 h-10 flex items-center justify-center">
+                 <Image src='/Logo.png' alt="World Partner Logo" width={40} height={40} priority className="object-contain" />
               </div>
 
               <span className="text-xl font-bold text-primary sm:inline">

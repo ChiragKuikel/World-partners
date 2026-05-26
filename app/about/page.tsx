@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import Navbar from "@/components/navbar";
 import Footer from "@/components/footer";
+import Image from "next/image";
 import { motion } from "framer-motion";
 import {
   Users, Target, Eye, Heart, Award, Globe, TrendingUp, Clock,
@@ -371,7 +372,7 @@ export default function About() {
                     name: "Narayan Pokhrel",
                     role: "CEO ",  // Enhanced role title
                     bio: `Raised in a simple countryside family, I left home at 17, driven by the belief that "I must build my own future".Having personally walked the challenging path from Kathmandu to crossing the ocean, I truly understand your hopes and challenges.We commit our full support to your journey.Let's make it happen, together.`,
-                    image: "./CEO1.jpeg",
+                    image: "/CEO1.jpeg",
                     color: "from-green-500 to-emerald-500",
                     social: { linkedin: "#", twitter: "#" }
                   }
@@ -404,11 +405,13 @@ export default function About() {
                               <div className="absolute inset-0 rounded-full border-2 border-emerald-300/40 animate-spin-slow"></div>
 
                               {/* Increased image size with minimal border */}
-                              <div className="w-full h-full bg-white rounded-full flex items-center justify-center overflow-hidden border-2 border-white">
-                                <img
+                              <div className="relative w-full h-full bg-white rounded-full overflow-hidden border-2 border-white">
+                                <Image
                                   src={member.image}
                                   alt={member.name}
-                                  className="w-full h-full object-cover object-[25%_30%] "
+                                  fill
+                                  className="object-cover object-[25%_30%]"
+                                  priority
                                 />
                               </div>
 
@@ -481,7 +484,7 @@ export default function About() {
                     name: "Amatya Sanyukta",
                     role: "Board Member & Advisor",
                     bio: "4 years of experience rooted in discipline, consistency, and personal growth through Japanese work culture. Dedicated to guiding and empowering individuals as they pursue new opportunities and long-term success.",
-                    image: "./Samyukta_san.jpg",
+                    image: "/Samyukta_san.jpg",
                     color: "from-purple-500 to-pink-500",
                     social: { linkedin: "#", twitter: "#" }
                   },
@@ -489,7 +492,7 @@ export default function About() {
                     name: "Norin Shrestha",
                     role: "Operations Manager",
                     bio: "6 years of experience enriched by Japanese discipline, patience, and time management. Passionate about helping people navigate challenges abroad and creating a positive impact through compassionate support.",
-                    image: "./Norin_san.jpeg",
+                    image: "/Norin_san.jpeg",
                     color: "from-blue-500 to-cyan-500",
                     social: { linkedin: "#", twitter: "#" }
                   },
@@ -505,8 +508,8 @@ export default function About() {
                       {/* Profile Image */}
                       <div className="relative mb-6">
                         <div className={`w-46 h-46 mx-auto rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 p-1 group-hover:scale-105 transition-transform duration-300`}>
-                          <div className="w-full h-full bg-white rounded-full flex items-center justify-center overflow-hidden">
-                            <img src={member.image} alt={member.name} className="w-full h-full object-cover object-top rounded-full" />
+                          <div className="relative w-full h-full bg-white rounded-full overflow-hidden">
+                            <Image src={member.image} alt={member.name} fill className="object-cover object-top" />
                           </div>
                         </div>
                       </div>

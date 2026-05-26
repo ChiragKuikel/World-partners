@@ -1,4 +1,5 @@
 import React from 'react';
+import Image from 'next/image';
 
 const SuccessStories = () => {
   const successStories = [
@@ -7,7 +8,7 @@ const SuccessStories = () => {
       name: 'Khadgee Pradeep',
       role: 'Work Setup Support Recipient',
       message: '"Huge thanks to World Partner for your awesome support with my work setup here in Japan. Your clear guidance really helped streamline the whole process, and it made the transition so much smoother. Everything is set up now, and I sincerely appreciate all the extra effort you put in to make that happen. Thank you!"',
-      image: './Pradeep.jpeg',
+      image: '/Pradeep.jpeg',
       alt: 'Khadgee Pradeep'
     },
     {
@@ -15,19 +16,21 @@ const SuccessStories = () => {
       name: 'Shayal Khadka',
       role: 'Ground Handling Staff',
       message: '"I am extremely grateful to World Partner for guiding me throughout the job placement process in Japan. Their support and guidance made my dream a reality. Thank you for helping me take this important step in my career!"',
-      image: './Sayal.jpeg',
+      image: '/Sayal.jpeg',
       alt: 'Shayal Khadka'
     }
   ];
 
   return (
-    <section className="py-20 px-4 md:px-8 lg:px-16" style={{
-        backgroundImage: 'url(./Airport.jpg)', // Add your image path here
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      }}>
-      <div className="max-w-7xl mx-auto">
+    <section className="relative py-20 px-4 md:px-8 lg:px-16">
+      <Image
+        src="/Airport.jpg"
+        alt="Airport background"
+        fill
+        className="object-cover object-center"
+        quality={80}
+      />
+      <div className="relative z-10 max-w-7xl mx-auto">
         {/* Section Header */}
         <div className="text-center mb-16">
           <h2 className="text-4xl md:text-5xl font-bold text-white mb-4">
@@ -49,11 +52,12 @@ const SuccessStories = () => {
               <div className="relative h-64">
                 <div className="absolute inset-0 flex items-center justify-center">
                   {/* Large Profile Image - Centered */}
-                  <div className="w-56 h-56 rounded-full overflow-hidden border-4 shadow-2xl" style={{ borderColor: '#2C5A5B' }}>
-                    <img 
-                      src={story.image} 
+                  <div className="relative w-56 h-56 rounded-full overflow-hidden border-4 shadow-2xl" style={{ borderColor: '#2C5A5B' }}>
+                    <Image
+                      src={story.image}
                       alt={story.alt}
-                      className="w-full h-full object-cover"
+                      fill
+                      className="object-cover"
                     />
                   </div>
                 </div>

@@ -216,6 +216,7 @@ export default function Jobs() {
                               src={job.imageSignedUrl}
                               alt={job.title}
                               className="max-w-full max-h-full object-contain group-hover:scale-105 transition-transform duration-300"
+                              loading="lazy"
                               style={{
                                 width: 'auto',
                                 height: 'auto'
