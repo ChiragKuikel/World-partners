@@ -55,7 +55,7 @@ function Footer() {
             <div className="space-y-2 w-full text-center">
               <p className="text-gray-700 text-lg">
                 <span className="font-semibold text-black ">Our Address: </span>
-                Kumari than galli,{<br />}kalimati 14,Kathmandu Nepal
+                Koteshwor 32 Narephat,{<br />}Kathmandu Nepal
               </p>
             </div>
 
@@ -64,10 +64,10 @@ function Footer() {
               <p className="text-gray-700 text-lg">
                 <span className="font-semibold text-black">Call Us: </span>
                 <a
-                  href="tel:+1234567890"
+                  href="tel:+9779818850930"
                   className="text-gray-700 hover:text-black transition-colors duration-200"
                 >
-                  +9779768614346
+                  +9779818850930, +9779768614346
                 </a>
               </p>
             </div>

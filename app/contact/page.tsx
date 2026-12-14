@@ -113,7 +113,7 @@ export default function Contact() {
 
   // WhatsApp chat redirect
   const handleChatClick = () => {
-    const phoneNumber = "+9779768614346" 
+    const phoneNumber = "+9779818850930"
     const message = `Hello World Partner! I'm interested in ${
       contactType === "individual" ? "finding a job" : "hiring through your services"
     }.`

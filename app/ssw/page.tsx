@@ -282,7 +282,7 @@ const SSW1Page = () => {
                       </div>
                       <div>
                         <p className="text-sm text-gray-600">Call us</p>
-                        <p className="text-lg font-bold text-gray-800">+9779768614346</p>
+                        <p className="text-lg font-bold text-gray-800">+9779818850930, +9779768614346</p>
                       </div>
                     </div>
 
